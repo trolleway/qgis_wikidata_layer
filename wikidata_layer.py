@@ -451,7 +451,7 @@ class WikidataLayer:
             API_URL = "https://commons.wikimedia.org/w/api.php"
             USER_AGENT = "Wikidata Layer QGIS Plugin/1.0 (https://github.com; trolleway@yandex.ru)"
             
-            radius: int = 200
+            radius: int = 1000
             
             safe_radius = max(10, min(int(radius), 10000))
 
@@ -479,7 +479,7 @@ class WikidataLayer:
                 params = {**base_params, **continue_params}
                 query_string = urllib.parse.urlencode(params)
                 url = f"{API_URL}?{query_string}"
-                print(url)
+
 
                 req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
                 with urllib.request.urlopen(req, timeout=20) as response:
@@ -551,7 +551,7 @@ class WikidataLayer:
             feature.setAttribute("license", feature_data["license"])
             feature.setAttribute("thumb_url", feature_data["thumb_url"])
             feature.setAttribute("title", feature_data["title"])
-            feature.setAttribute("url", feature_data["url"])
+            feature.setAttribute("url", 'https://commons.wikimedia.org/wiki/'+feature_data["title"])
 
             feature.setGeometry(QgsGeometry.fromWkt(f'POINT ('+str(feature_data["lon"])+ ' '+str(feature_data["lat"])+')'))
             self.layer_wikicommons.dataProvider().addFeature(feature)
