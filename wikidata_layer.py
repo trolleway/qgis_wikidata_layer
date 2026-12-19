@@ -48,6 +48,8 @@ from qgis.PyQt.QtCore import QVariant
 from qgis.utils import iface
 from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject
 
+import re
+
 
 class WikidataLayer:
     """QGIS Plugin Implementation."""
@@ -84,8 +86,11 @@ class WikidataLayer:
         # Must be set in initGui() to survive plugin reloads
         self.first_start = None
 
-        self.layer_name = "Wikidata_Layer"
-        self.layer = None
+        self.layer_wikidata_name = "Wikidata_Layer"
+        self.layer_wikicommons_name = "Wikicommons_Layer"
+
+        self.layer_wikidata = None
+        self.layer_wikicommons = None
 
     # noinspection PyMethodMayBeStatic
     def tr(self, message):
@@ -188,7 +193,7 @@ class WikidataLayer:
         )
         self.__tool_action.setCheckable(True)
 
-        self.wikidata_layer_menu = self.tr("Wikidata layer")
+        self.wikidata_layer_menu = self.tr("Wikimedia layers")
         self.iface.addPluginToWebMenu(self.wikidata_layer_menu, self.__tool_action)
         self.iface.addWebToolBarIcon(self.__tool_action)
 
@@ -197,6 +202,30 @@ class WikidataLayer:
 
         # for unloader
         self.actions.append(self.__tool_action)
+        
+        #######
+
+        icon_path = ":/plugins/wikidata_layer/icon.png"
+
+        # create action that will be run by the plugin
+        self.__tool_action_images = QAction(
+            QIcon(":/plugins/wikidata_layer/icon.png"),
+            self.tr("Create Wikicommons Layer"),
+            self.iface.mainWindow(),
+        )
+        self.__tool_action_images.setCheckable(True)
+
+        self.wikicommons_layer_menu = self.tr("Wikimedia layers")
+        self.iface.addPluginToWebMenu(self.wikicommons_layer_menu, self.__tool_action_images)
+        self.iface.addWebToolBarIcon(self.__tool_action_images)
+
+        # connect action to the run method
+        self.__tool_action_images.triggered.connect(self.__makelayer_wikicommons)
+
+        # for unloader
+        self.actions.append(self.__tool_action_images)
+                
+        
 
         # will be set False in run()
         self.first_start = True
@@ -210,31 +239,44 @@ class WikidataLayer:
 
         features = self.fetch_wikidata_objects(lat, lon)
 
-        self.initialize_layer()
-        self.update_layer(features)
+        self.initialize_layer_wikidata()
+        self.update_layer_wikidata(features)
+
+    def __makelayer_wikicommons(self) -> None:
+        """Action to run"""
+
+        center = iface.mapCanvas().center()
+        lat = center.y()
+        lon = center.x()
+
+        features = self.fetch_wikicommons_objects(lat, lon)
+
+
+        self.initialize_layer_wikicommons()
+        self.update_layer_wikicommons(features)
 
     def unload(self):
         """Removes the plugin menu item and icon from QGIS GUI."""
         for action in self.actions:
-            self.iface.removePluginWebMenu(self.tr("Wikidata Layer"), action)
+            self.iface.removePluginWebMenu(self.tr("Wikimedia layers"), action)
             self.iface.removeWebToolBarIcon(action)
         self.iface.removePluginWebMenu(self.wikidata_layer_menu, self.__tool_action)
 
-    def initialize_layer(self):
-        existing_layer = QgsProject.instance().mapLayersByName(self.layer_name)
+    def initialize_layer_wikidata(self):
+        existing_layer = QgsProject.instance().mapLayersByName(self.layer_wikidata_name)
 
         if existing_layer:
-            self.layer = existing_layer[0]
+            self.layer_wikidata = existing_layer[0]
             # if layer come from saved project, need to check if fields are correct
-            fields = self.layer.fields()
+            fields = self.layer_wikidata.fields()
             field_names = [field.name() for field in fields]
-            needed_fields = ["item", "wikidata", "name", "description", "wikicommons"]
+            needed_fields = ["item", "wikidata", "name", "description", "wikicommons","directions"]
             if not all([field in field_names for field in needed_fields]):
-                QgsProject.instance().removeMapLayer(self.layer)
+                QgsProject.instance().removeMapLayer(self.layer_wikidata)
 
-        existing_layer = QgsProject.instance().mapLayersByName(self.layer_name)
+        existing_layer = QgsProject.instance().mapLayersByName(self.layer_wikidata_name)
         if existing_layer:
-            self.layer = existing_layer[0]
+            self.layer_wikidata = existing_layer[0]
 
         else:
             fields = QgsFields()
@@ -243,20 +285,60 @@ class WikidataLayer:
             fields.append(QgsField("name", QVariant.String))
             fields.append(QgsField("description", QVariant.String))
             fields.append(QgsField("wikicommons", QVariant.String))
+            fields.append(QgsField("directions", QVariant.String))
 
-            self.layer = QgsVectorLayer(
-                "Point?crs=EPSG:4326", self.layer_name, "memory"
+            self.layer_wikidata = QgsVectorLayer(
+                "Point?crs=EPSG:4326", self.layer_wikidata_name, "memory"
             )
-            self.layer.setReadOnly(True)
-            self.layer.dataProvider().addAttributes(fields)
-            self.layer.updateFields()
-            self.layer.setCustomProperty(
+            self.layer_wikidata.setReadOnly(True)
+            self.layer_wikidata.dataProvider().addAttributes(fields)
+            self.layer_wikidata.updateFields()
+            self.layer_wikidata.setCustomProperty(
                 "skipMemoryLayersCheck", 1
             )  # no print message about memory layer on close qgis
 
-            QgsProject.instance().addMapLayer(self.layer)
-            self.layer.loadNamedStyle(
+            QgsProject.instance().addMapLayer(self.layer_wikidata)
+            self.layer_wikidata.loadNamedStyle(
                 os.path.join(self.plugin_dir, "styles", "wikidata.qml")
+            )    
+    def initialize_layer_wikicommons(self):
+        existing_layer = QgsProject.instance().mapLayersByName(self.layer_wikicommons_name)
+
+        if existing_layer:
+            self.layer_wikicommons = existing_layer[0]
+            # if layer come from saved project, need to check if fields are correct
+            fields = self.layer_wikicommons.fields()
+            field_names = [field.name() for field in fields]
+            needed_fields = ["item", "wikidata", "name", "description", "wikicommons","directions"]
+            if not all([field in field_names for field in needed_fields]):
+                QgsProject.instance().removeMapLayer(self.layer_wikicommons)
+
+        existing_layer = QgsProject.instance().mapLayersByName(self.layer_wikicommons_name)
+        if existing_layer:
+            self.layer_wikicommons = existing_layer[0]
+
+        else:
+            fields = QgsFields()
+            fields.append(QgsField("author", QVariant.String))
+            fields.append(QgsField("license", QVariant.String))
+            fields.append(QgsField("thumb_url", QVariant.String))
+            fields.append(QgsField("title", QVariant.String))
+            fields.append(QgsField("url", QVariant.String))
+
+
+            self.layer_wikicommons = QgsVectorLayer(
+                "Point?crs=EPSG:4326", self.layer_wikicommons_name, "memory"
+            )
+            self.layer_wikicommons.setReadOnly(True)
+            self.layer_wikicommons.dataProvider().addAttributes(fields)
+            self.layer_wikicommons.updateFields()
+            self.layer_wikicommons.setCustomProperty(
+                "skipMemoryLayersCheck", 1
+            )  # no print message about memory layer on close qgiWs
+
+            QgsProject.instance().addMapLayer(self.layer_wikicommons)
+            self.layer_wikicommons.loadNamedStyle(
+                os.path.join(self.plugin_dir, "styles", "wikicommons.qml")
             )
 
     def fetch_wikidata_objects(self, lat, lon):
@@ -280,7 +362,7 @@ class WikidataLayer:
         lon = reprojected_center.x()
         lat = reprojected_center.y()
 
-        samplequery = """SELECT ?item ?itemLabel ?coord ?description ?commonsLink WHERE {
+        samplequery = """SELECT ?item ?itemLabel ?coord ?description ?commonsLink ?directions WHERE {
   SERVICE wikibase:around {
     ?item wdt:P625 ?coord .
     bd:serviceParam wikibase:center "Point(37.666 55.666)"^^geo:wktLiteral .
@@ -294,6 +376,8 @@ class WikidataLayer:
     ?commonsLink schema:isPartOf <https://commons.wikimedia.org/> .
     ?commonsLink schema:about ?item
   }
+      # Retrieve the "directions" (P2795) property
+  OPTIONAL { ?item wdt:P2795 ?directions . }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
 }
 
@@ -311,13 +395,124 @@ class WikidataLayer:
         data = response.json()
 
         return data["results"]["bindings"]
+    
+    def _parse_page_wikicommons(self, page):
+        """Преобразует сырой ответ страницы API в плоский словарь для слоя QGIS."""
+        coords = page.get("coordinates")
+        imageinfo = page.get("imageinfo")
+        if not coords or not imageinfo:
+            return None
 
-    def update_layer(self, features):
+        primary_coord = coords[0]
+        info = imageinfo[0]
+        extmeta = info.get("extmetadata", {})
 
-        self.layer.dataProvider().truncate()
+        raw_artist = extmeta.get("Artist", {}).get("value", "") or info.get("user", "")
+        clean_artist = re.sub(r"<[^>]+>", "", raw_artist).strip()
+
+        return {
+            "pageid": page["pageid"],
+            "title": page["title"],
+            "lat": float(primary_coord["lat"]),
+            "lon": float(primary_coord["lon"]),
+            "url": page.get("fullurl", ""),
+            "thumb_url": info.get("thumburl", ""),
+            "author": clean_artist,
+            "license": extmeta.get("LicenseShortName", {}).get("value", "Unknown"),
+            "timestamp": info.get("timestamp", ""),
+        }
+        
+    def fetch_wikicommons_objects(self, lat, lon,        radius: int = 1000,
+        thumb_width: int = 300,):
+            
+            def reproject_to_epsg_4326(x, y):
+                # Get the main map's CRS
+                main_crs = QgsProject.instance().crs()
+
+                # Define the target CRS (EPSG:4326)
+                target_crs = QgsCoordinateReferenceSystem("EPSG:4326")
+
+                # Create a coordinate transformer
+                transformer = QgsCoordinateTransform(
+                    main_crs, target_crs, QgsProject.instance()
+                )
+
+                # Transform the coordinates
+                transformed_point = transformer.transform(x, y)
+                return transformed_point
+            
+            import urllib
+            import json
+
+            reprojected_center = reproject_to_epsg_4326(lon, lat)
+            lon = reprojected_center.x()
+            lat = reprojected_center.y()
+            
+            API_URL = "https://commons.wikimedia.org/w/api.php"
+            USER_AGENT = "Wikidata Layer QGIS Plugin/1.0 (https://github.com; trolleway@yandex.ru)"
+            
+            radius: int = 200
+            
+            safe_radius = max(10, min(int(radius), 10000))
+
+            base_params = {
+                "action": "query",
+                "format": "json",
+                "formatversion": "2",
+                "generator": "geosearch",
+                "ggscoord": f"{lat:.6f}|{lon:.6f}",
+                "ggsradius": str(safe_radius),
+                "ggsnamespace": "6",        # Только пространство имен File:
+                "ggslimit": "max",          # Максимум 500 результатов за один запрос
+                "prop": "coordinates|imageinfo|info",
+                "inprop": "url",            # Добавляет полную ссылку (fullurl)
+                "iiprop": "url|user|timestamp|extmetadata",
+                "iiurlwidth": str(thumb_width),
+                "iiextmetadatafilter": "LicenseShortName|Artist",
+            }
+            # no more than 50 scaled images will be returned
+
+            results: List[Dict] = []
+            continue_params: Dict[str, str] = {}
+
+            while True:
+                params = {**base_params, **continue_params}
+                query_string = urllib.parse.urlencode(params)
+                url = f"{API_URL}?{query_string}"
+                print(url)
+
+                req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+                with urllib.request.urlopen(req, timeout=20) as response:
+                    data = json.loads(response.read().decode("utf-8"))
+
+                if "error" in data:
+                    err = data["error"]
+                    raise RuntimeError(f"Wikimedia API error ({err.get('code')}): {err.get('info')}")
+                
+
+                pages = data.get("query", {}).get("pages", [])
+                for page in pages:
+                    parsed = self._parse_page_wikicommons(page)
+                    if parsed:
+                        results.append(parsed)
+
+                if "continue" in data:
+                    continue_params = data["continue"]
+                else:
+                    break
+
+            return results
+            
+
+
+
+           
+    def update_layer_wikidata(self, features):
+
+        self.layer_wikidata.dataProvider().truncate()
         for feature_data in features:
 
-            feature = QgsFeature(self.layer.fields())
+            feature = QgsFeature(self.layer_wikidata.fields())
             feature.setAttribute("item", feature_data["item"]["value"])
             feature.setAttribute(
                 "wikidata",
@@ -334,11 +529,34 @@ class WikidataLayer:
                 feature.setAttribute(
                     "wikicommons", feature_data["commonsLink"]["value"]
                 )
+            if "directions" in feature_data:
+                feature.setAttribute(
+                    "directions", feature_data["directions"]["value"]
+                )
             # coordinates = feature_data['coord']['value'].replace("Point(", "").replace(")", "").split()
             feature.setGeometry(QgsGeometry.fromWkt(feature_data["coord"]["value"]))
-            self.layer.dataProvider().addFeature(feature)
-        self.layer.updateExtents()
-        self.layer.reload()
+            self.layer_wikidata.dataProvider().addFeature(feature)
+        self.layer_wikidata.updateExtents()
+        self.layer_wikidata.reload()
+        
+        
+    def update_layer_wikicommons(self, features):
+
+        self.layer_wikicommons.dataProvider().truncate()
+        for feature_data in features:
+
+            feature = QgsFeature(self.layer_wikicommons.fields())
+            
+            feature.setAttribute("author", feature_data["author"])
+            feature.setAttribute("license", feature_data["license"])
+            feature.setAttribute("thumb_url", feature_data["thumb_url"])
+            feature.setAttribute("title", feature_data["title"])
+            feature.setAttribute("url", feature_data["url"])
+
+            feature.setGeometry(QgsGeometry.fromWkt(f'POINT ('+str(feature_data["lon"])+ ' '+str(feature_data["lat"])+')'))
+            self.layer_wikicommons.dataProvider().addFeature(feature)
+        self.layer_wikicommons.updateExtents()
+        self.layer_wikicommons.reload()
 
     def run(self):
         """Run method that performs all the real work"""
