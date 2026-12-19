@@ -43,7 +43,9 @@ from qgis.core import (
     QgsFields,
     QgsField,
     QgsFeatureRequest,
+    Qgis
 )
+
 from qgis.PyQt.QtCore import QVariant
 from qgis.utils import iface
 from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject
@@ -487,8 +489,14 @@ class WikidataLayer:
 
                 if "error" in data:
                     err = data["error"]
-                    raise RuntimeError(f"Wikimedia API error ({err.get('code')}): {err.get('info')}")
-                
+                    iface.messageBar().pushMessage(
+                    'Wikimedia layer',
+                    f"Wikimedia API error ({err.get('code')}): {err.get('info')}",
+                    level=Qgis.Warning,
+                    duration=15
+                    )
+    
+                    
 
                 pages = data.get("query", {}).get("pages", [])
                 for page in pages:
